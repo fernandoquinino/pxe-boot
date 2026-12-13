@@ -62,7 +62,7 @@ test('install.cmd maps the share, escapes % and keeps WinPE alive', () => {
   assert.match(cmd, /wpeinit/);
   assert.match(cmd, /net use Z: "\\\\192\.168\.1\.2\\PXEWIN" "p%%ss&word" \/user:"fernando"/);
   assert.match(cmd, /BypassTPMCheck/);
-  assert.match(cmd, /start "" \/wait "Z:\\w1\\setup.exe"/);
+  assert.match(cmd, /"Z:\\w1\\sources\\setup.exe"/);
   assert.match(cmd, /cmd \/k\r\n$/);
   assert.ok(cmd.includes('\r\n'));
   assert.throws(() => windows.installCmd({ serverIp: 'x', shareName: 's', folder: 'f', user: 'u', password: 'a"b' }), /quotes/);

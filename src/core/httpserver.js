@@ -104,6 +104,14 @@ class BootHttpServer extends EventEmitter {
         const size = fs.statSync(f).size;
         return this._send(req, res, size, (s, e) => fs.createReadStream(f, { start: s, end: e }));
       }
+      if ((m = /^\/win\/([\w\-]+)\/(install\.cmd|winpeshl\.ini)$/.exec(url)) && this.provider.winFile) {
+        const text = this.provider.winFile(m[1], m[2]);
+        if (text == null) return this._404(res);
+        const body = Buffer.from(text, 'utf8');
+        if (m[2] === 'install.cmd') this.emit('log', `${who} started Windows Setup (install.cmd)`);
+        res.writeHead(200, { 'Content-Type': 'text/plain', 'Content-Length': body.length, 'Cache-Control': 'no-store' });
+        return res.end(req.method === 'HEAD' ? undefined : body);
+      }
       if ((m = /^\/isofile\/([\w\-]+)\.iso$/.exec(url))) {
         const f = this.provider.isoFile(m[1]);
         if (!f) return this._404(res);

@@ -112,7 +112,7 @@ button:disabled { opacity: 0.55; cursor: progress; }
 .distro.debian-live, .distro.debian-installer { background: #c70036; }
 .distro.fedora-live { background: #3c6eb4; }
 .distro.redhat-installer { background: #10b981; }
-.distro.unknown, .distro.windows, .distro.none { background: #7a808c; }
+.distro.unknown, .distro.none { background: #7a808c; }
 .img .title { font-weight: 600; outline: none; border-radius: 4px; }
 .img .title[contenteditable='true']:focus { box-shadow: 0 0 0 2px var(--accent-soft); }
 .img .meta { color: var(--muted); font-size: 12px; margin-top: 2px; word-break: break-all; }
@@ -155,3 +155,14 @@ button:disabled { opacity: 0.55; cursor: progress; }
 .toast { position: fixed; bottom: 22px; left: 50%; transform: translateX(-50%); padding: 11px 18px; border-radius: 10px; background: var(--ink); color: var(--card); font-weight: 600; box-shadow: 0 10px 30px rgba(0, 0, 0, 0.25); max-width: 80vw; z-index: 10; }
 .toast.err { background: var(--err); color: #fff; }
 @media (max-width: 760px) { .grid3 { grid-template-columns: 1fr; } .url-row { grid-template-columns: 1fr; } .facts { grid-template-columns: 1fr; } }
+
+.distro.windows { background: #0078d4; }
+.span2 { grid-column: span 2; }
+.inline { display: flex; gap: 8px; }
+.inline input { flex: 1; }
+.winpanel { margin-top: 16px; padding: 14px 16px; border: 1px solid var(--line); border-radius: 12px; background: var(--field); }
+.winpanel h3 { margin: 0 0 2px; font-size: 14px; }
+.winpanel p { margin: 4px 0 10px; }
+.tcheck { align-self: end; padding-bottom: 8px; font-size: 13px; }
+.img .share { margin-top: 6px; font-size: 12px; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.img .share button { padding: 4px 10px; font-size: 12px; }

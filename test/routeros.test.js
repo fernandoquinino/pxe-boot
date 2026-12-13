@@ -62,6 +62,12 @@ function fakeRouter({ password = 'secret', macLeaseDynamic = true } = {}) {
           return reply(row(state.network), ['!done']);
         case '/ip/pool/print':
           return reply(row({ '.id': '*1', name: 'dhcp', ranges: '192.168.1.10-192.168.1.254' }), ['!done']);
+        case '/ip/arp/print': {
+          const q = w.find((x) => x.startsWith('?address='));
+          const ip = q && q.split('=')[1];
+          const l = state.leases.find((x) => x.address === ip);
+          return reply(...(l ? [row({ address: ip, 'mac-address': l['mac-address'], interface: 'bridge' })] : []), ['!done']);
+        }
         case '/ip/address/print':
           return reply(row({ '.id': '*1', address: '192.168.1.1/24', interface: 'bridge' }), ['!done']);
         case '/ip/dhcp-server/lease/print': {
@@ -146,4 +152,15 @@ test('finds the local interface on the router network', () => {
   };
   assert.deepEqual(setup.localInterfaceFor('192.168.1.1', ifs), { name: 'en7', address: '192.168.1.254', netmask: '255.255.255.0', mac: '00:E0:4C:34:5B:A0' });
   assert.equal(setup.localInterfaceFor('10.0.0.1', ifs), null);
+});
+
+test('uses the MAC the router sees when macOS hides the real one (02:00:00:00:00:00)', async () => {
+  const { server, port, state } = await fakeRouter({ macLeaseDynamic: false });
+  state.leases[1].address = '192.168.1.2';
+  const hidden = { ...local, address: '192.168.1.2', mac: '02:00:00:00:00:00' };
+  const p = await setup.plan({ host: '127.0.0.1', port, user: 'admin', password: 'secret' }, { local: hidden });
+  assert.equal(p.local.mac, '00:E0:4C:34:5B:A0');
+  assert.equal(p.targetIp, '192.168.1.2');
+  assert.notEqual(p.leaseAction, 'add');
+  server.close();
 });

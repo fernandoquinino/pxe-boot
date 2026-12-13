@@ -23,6 +23,22 @@ Build the macOS version on a Mac. You can build the Windows version on Windows, 
 
 The apps aren't code-signed. On macOS, right-click the app → **Open** the first time. On Windows, click **More info → Run anyway**.
 
+## Windows 10/11 network install
+
+Windows needs one more step, because Windows Setup reads its files from a shared folder. Microsoft documents it this way, and the app sets it up for you.
+
+1. **Add the ISO** with *Add ISO file…*. The app reads its UDF file system directly.
+2. In **Windows network install**, check the shared folder (default `~/PXE-Share`), the share name (`PXEWIN`) and the **user and password** of an account on this computer. Click **Save**.
+3. Click **Copy files** on the Windows image. This copies about 9 GB from the ISO into the shared folder, and you can stop and resume it.
+4. Click **Turn on network share**. The OS asks for your admin password, then shares the folder over SMB.
+   * macOS: also go to *System Settings → General → Sharing → File Sharing ⓘ → Options* and tick the user for **Windows File Sharing**.
+   * Windows: this creates the `PXEWIN` share and enables the *File and Printer Sharing (SMB-In)* firewall rule.
+5. Click **Test share**, then start the server. The image appears in the boot menu.
+
+On the target PC, iPXE loads [wimboot](https://ipxe.org/wimboot) with `boot.wim`, `BCD` and `boot.sdi` over HTTP. Windows PE starts, and the injected `install.cmd` runs `wpeinit`, maps `\\<server>\PXEWIN` and starts `setup.exe`. As an option, the app first adds the LabConfig keys that skip the Windows 11 TPM, Secure Boot and RAM checks.
+
+The share password is stored encrypted on this computer, but it's sent as plain text inside `install.cmd` to machines that boot from the network. Use a dedicated, low-privilege account.
+
 ## Supported images
 
 | Distro | What the app looks for in the ISO | How it boots |
@@ -31,6 +47,7 @@ The apps aren't code-signed. On macOS, right-click the app → **Open** the firs
 | Debian **live** ISOs | `live/filesystem.squashfs` | `boot=live fetch=` |
 | Fedora Workstation/Spins (live) | `images/pxeboot` + `LiveOS/squashfs.img` | `root=live:` |
 | Fedora Server/Everything, Rocky, AlmaLinux, CentOS Stream, RHEL | `images/pxeboot` + `.treeinfo` | Anaconda with `inst.repo=` |
+| Windows 10 / 11 / Server | `sources/boot.wim`, `boot/bcd`, `boot/boot.sdi` (UDF) | wimboot → Windows PE → `setup.exe` from the SMB share |
 | Debian stable (built-in entry) | — | Official netboot installer from deb.debian.org |
 | netboot.xyz (built-in entry) | — | Online menu with dozens of distros |
 

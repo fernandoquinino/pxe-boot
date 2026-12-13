@@ -12,7 +12,7 @@
       <svg viewBox="0 0 32 32" class="logo" aria-hidden="true"><rect x="3" y="5" width="26" height="16" rx="3"/><path d="M11 27h10M16 21v6"/><path class="pulse" d="M8 13h4l2-4 4 8 2-4h4"/></svg>
       <div>
         <h1>PXE Lab Installer</h1>
-        <p class="sub">Install Linux on any machine in your lab, straight from the network.</p>
+        <p class="sub">Install Linux or Windows on any machine in your lab, straight from the network.</p>
       </div>
     </div>
     <div id="server-pill" class="pill off"><span class="dot"></span><span id="server-pill-text">Server stopped</span></div>
@@ -46,8 +46,8 @@
       <div class="step-head">
         <span class="num">2</span>
         <div>
-          <h2>Add Linux images</h2>
-          <p>Paste the download link of an ISO. Ubuntu, Debian Live, Fedora, Rocky, AlmaLinux and CentOS Stream are supported.</p>
+          <h2>Add OS images</h2>
+          <p>Paste a download link or add an ISO file: Windows 10/11, Ubuntu, Debian Live, Fedora, Rocky, AlmaLinux and CentOS Stream.</p>
         </div>
         <span class="badge" id="images-badge"></span>
       </div>
@@ -65,6 +65,27 @@
         <a href="https://almalinux.org/get-almalinux/" target="_blank">AlmaLinux</a>
       </div>
       <ul id="image-list" class="images"></ul>
+      <div id="win-panel" class="winpanel hidden">
+        <h3>Windows network install</h3>
+        <p class="hint">Windows Setup starts from the network, then reads its files from a shared folder on this computer. Fill this in once.</p>
+        <div class="grid3">
+          <label class="span2">Shared folder
+            <div class="inline"><input id="w-folder" readonly /><button type="button" id="w-folder-btn">Change…</button></div>
+          </label>
+          <label>Share name<input id="w-share" placeholder="PXEWIN" /></label>
+          <label>Share user (account on this computer)<input id="w-user" autocomplete="off" /></label>
+          <label>Share password<input id="w-pass" type="password" autocomplete="new-password" /></label>
+          <label class="toggle tcheck span3"><input type="checkbox" id="w-guest" /> <span><b>No password</b> (guest access) — simplest; turn off to use the account below</span></label>
+          <label class="toggle tcheck"><input type="checkbox" id="w-bypass" /> <span>Skip Windows 11 TPM / Secure Boot / RAM checks (lab PCs)</span></label>
+        </div>
+        <div class="actions">
+          <button type="button" id="w-save">Save</button>
+          <button type="button" class="primary" id="w-create">Turn on network share</button>
+          <button type="button" id="w-test">Test share</button>
+          <span class="hint" id="w-status"></span>
+        </div>
+        <p class="hint" id="w-mac-note" data-pw="1">macOS: also allow this user for Windows file sharing — <b>System Settings → General → Sharing → File Sharing ⓘ → Options</b>, tick the user and enter its password.</p>
+      </div>
       <div class="builtins">
         <h3>Always in the menu (need internet on the booting machine)</h3>
         <label class="toggle"><input type="checkbox" id="b-debian" /> <span>Debian stable – network installer</span></label>
@@ -85,6 +106,7 @@
         <label>Serve from this address<select id="s-ip"></select></label>
         <label>Web port<input id="s-port" type="number" min="1" max="65535" /></label>
         <label>Menu timeout (seconds)<input id="s-timeout" type="number" min="5" max="600" /></label>
+        <label class="span3">Starts by itself when the timer ends (useful if the keyboard does not work in the menu)<select id="s-default"></select></label>
       </div>
       <div class="actions">
         <button class="primary big" id="s-toggle">Start server</button>
@@ -102,6 +124,7 @@
           <li>Ubuntu downloads the whole ISO into memory: the machine needs more RAM than the ISO size + 1&nbsp;GB.</li>
           <li>macOS/Windows may ask to allow incoming connections the first time — choose <b>Allow</b>.</li>
           <li>Raspberry Pi boards don’t use PXE like PCs; they need UEFI firmware on an SD card first.</li>
+          <li>Windows: the PC loads Windows Setup (≈600&nbsp;MB) into memory, so it needs at least 4&nbsp;GB of RAM.</li>
         </ul>
         <button id="open-data">Open data folder</button>
       </details>

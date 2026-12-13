@@ -113,7 +113,7 @@ async function checkRouter(desiredIp) {
 
 // ---------------- Step 2: images ----------------
 
-const LETTER = { ubuntu: 'U', 'debian-live': 'D', 'debian-installer': 'D', 'fedora-live': 'F', 'redhat-installer': 'R' };
+const LETTER = { windows: 'W', ubuntu: 'U', 'debian-live': 'D', 'debian-installer': 'D', 'fedora-live': 'F', 'redhat-installer': 'R' };
 
 function renderImages() {
   const ul = $('#image-list');
@@ -124,6 +124,8 @@ function renderImages() {
     ul.innerHTML = '<li class="empty">No images yet. Paste an ISO link above — or just use the online installers below.</li>';
     return;
   }
+  renderWinPanel();
+  renderDefault();
   ul.innerHTML = S.images
     .map((i) => {
       const fam = i.family || 'none';
@@ -134,7 +136,7 @@ function renderImages() {
       if (i.status === 'unsupported') (meta = esc(i.reason)), (cls = 'warn');
       if (i.status === 'error') (meta = esc(i.error)), (cls = 'err');
       if (i.status === 'paused') meta = `Paused at ${pct}%`;
-      if (i.status === 'ready') meta = `${fmtSize(i.size)} · ${esc({ ubuntu: 'Ubuntu live/installer', 'debian-live': 'Debian live', 'fedora-live': 'Fedora live', 'redhat-installer': 'Installer (Anaconda)' }[i.family] || i.family)}`;
+      if (i.status === 'ready') meta = `${fmtSize(i.size)} · ${esc({ windows: 'Windows Setup over the network', ubuntu: 'Ubuntu live/installer', 'debian-live': 'Debian live', 'fedora-live': 'Fedora live', 'redhat-installer': 'Installer (Anaconda)' }[i.family] || i.family)}`;
       const btns = [
         i.status === 'downloading' ? `<button data-act="pause" data-id="${i.id}">Pause</button>` : '',
         ['paused', 'error'].includes(i.status) && i.url ? `<button data-act="retry" data-id="${i.id}">${i.status === 'paused' ? 'Resume' : 'Retry'}</button>` : '',
@@ -144,16 +146,29 @@ function renderImages() {
         <span class="distro ${esc(fam)}">${LETTER[fam] || '?'}</span>
         <div><div><span class="title" contenteditable="${i.status === 'ready'}" data-id="${i.id}" spellcheck="false">${esc(i.label)}</span><span class="status ${esc(i.status)}">${esc(i.status)}</span></div>
           <div class="meta ${cls}" id="meta-${i.id}">${meta}</div>
-          ${i.status === 'downloading' ? `<div class="bar"><i id="bar-${i.id}" style="width:${pct}%"></i></div>` : ''}</div>
+          ${i.status === 'downloading' ? `<div class="bar"><i id="bar-${i.id}" style="width:${pct}%"></i></div>` : ''}
+          ${i.family === 'windows' && i.status === 'ready' ? winRow(i) : ''}</div>
         <div class="btns">${btns}</div></li>`;
     })
     .join('');
+}
+
+function winRow(i) {
+  const pct = Math.round((i.shareProgress || 0) * 100);
+  if (i.shareReady) return `<div class="share"><span class="status ready">in menu</span><span>Files ready in the shared folder</span></div>`;
+  if (i.copying)
+    return `<div class="share"><span id="share-txt-${i.id}">Copying files to the shared folder… ${pct}%</span><button data-act="wincancel" data-id="${i.id}">Stop</button></div><div class="bar"><i id="share-bar-${i.id}" style="width:${pct}%"></i></div>`;
+  return `<div class="share"><span class="${i.shareError ? 'meta err' : ''}">${esc(i.shareError || `Copy its files (${fmtSize(i.size)}) to the shared folder to add it to the boot menu.`)}</span><button class="primary" data-act="winprepare" data-id="${i.id}">${pct ? 'Resume copy' : 'Copy files'}</button></div>`;
 }
 
 $('#image-list').addEventListener('click', async (e) => {
   const b = e.target.closest('button[data-act]');
   if (!b) return;
   const { act, id } = b.dataset;
+  if (act === 'winprepare' || act === 'wincancel') {
+    S.images = await call(act === 'winprepare' ? pxe.winPrepare : pxe.winCancel, id);
+    return renderImages();
+  }
   if (act === 'remove' && !confirm('Remove this image and delete its downloaded file?')) return;
   S.images = await call({ remove: pxe.removeImage, retry: pxe.retryImage, pause: pxe.pauseImage }[act], id);
   renderImages();
@@ -179,6 +194,19 @@ function renderServerIps(prefer) {
   if (current && !S.interfaces.some((i) => i.address === current)) opts.unshift(`<option value="${esc(current)}">${esc(current)} (after renewing the address)</option>`);
   sel.innerHTML = opts.join('');
   if (current) sel.value = current;
+}
+
+function renderDefault() {
+  const sel = $('#s-default');
+  if (!sel) return;
+  const ready = S.images.filter((i) => i.status === 'ready' && i.supported && (i.family !== 'windows' || i.shareReady));
+  const win = ready.find((i) => i.family === 'windows');
+  const opts = [['', win ? `Automatic (first Windows image: ${win.label})` : 'Automatic (boot from local disk)'], ['local', 'Boot from local disk']];
+  for (const i of ready) opts.push([i.id, i.label]);
+  if (S.settings.builtins?.['debian-netinst'] !== false) opts.push(['debian-netinst', 'Debian network installer']);
+  if (S.settings.builtins?.netbootxyz !== false) opts.push(['netbootxyz', 'netboot.xyz']);
+  sel.innerHTML = opts.map(([v, l]) => `<option value="${esc(v)}">${esc(l)}</option>`).join('');
+  sel.value = S.settings.defaultEntry || '';
 }
 
 function renderStatus() {
@@ -260,8 +288,71 @@ for (const [id, key] of [['#b-debian', 'debian-netinst'], ['#b-netboot', 'netboo
   };
 }
 $('#s-timeout').onchange = () => call(pxe.saveSettings, { menuTimeout: Number($('#s-timeout').value) || 60 });
+$('#s-default').onchange = async () => {
+  S.settings.defaultEntry = $('#s-default').value;
+  await call(pxe.saveSettings, { defaultEntry: S.settings.defaultEntry });
+  toast('Saved — applies to the next machine that boots');
+};
 $('#open-data').onclick = () => pxe.openData();
 $('#log-clear').onclick = () => ($('#log').textContent = '');
+
+// ---------------- Windows share panel ----------------
+
+function renderWinPanel() {
+  const show = S.images.some((i) => i.family === 'windows');
+  $('#win-panel').classList.toggle('hidden', !show);
+  if (!show || !S.winShare) return;
+  const w = S.winShare;
+  $('#w-folder').value = w.folder || '';
+  if (document.activeElement !== $('#w-share')) $('#w-share').value = w.shareName || '';
+  if (document.activeElement !== $('#w-user')) $('#w-user').value = w.user || '';
+  $('#w-pass').placeholder = w.hasPassword ? 'Saved — type to change' : 'Password of that account';
+  $('#w-bypass').checked = w.bypassChecks !== false;
+  $('#w-guest').checked = w.guest !== false;
+  for (const id of ['#w-user', '#w-pass']) $(id).disabled = w.guest !== false;
+  $('#w-mac-note').classList.toggle('hidden', S.platform !== 'darwin' || w.guest !== false);
+}
+
+async function saveWin() {
+  S.winShare = await call(pxe.winSettings, { shareName: $('#w-share').value, user: $('#w-user').value, password: $('#w-pass').value, bypassChecks: $('#w-bypass').checked, guest: $('#w-guest').checked });
+  $('#w-pass').value = '';
+  renderWinPanel();
+}
+$('#w-guest').onchange = () => saveWin();
+$('#w-save').onclick = async () => {
+  await saveWin();
+  toast('Windows share settings saved');
+};
+$('#w-folder-btn').onclick = async () => {
+  S.winShare = await call(pxe.winChooseFolder);
+  S.images = (await call(pxe.state)).images;
+  renderImages();
+};
+$('#w-create').onclick = async (e) => {
+  busy(e.target, true, 'Waiting for admin password…');
+  try {
+    await saveWin();
+    await call(pxe.winCreateShare);
+    $('#w-status').textContent = 'Share is on.';
+    toast('Network share turned on');
+  } catch {
+  } finally {
+    busy(e.target, false);
+  }
+};
+$('#w-test').onclick = async () => {
+  const ok = await call(pxe.winTestShare, $('#s-ip').value);
+  $('#w-status').textContent = ok ? `File sharing answers on ${$('#s-ip').value} ✓` : `Nothing answers on ${$('#s-ip').value}:445 — turn the share on first.`;
+};
+
+pxe.onShareProgress(({ id, progress, copied, total }) => {
+  const img = S.images.find((i) => i.id === id);
+  if (img) Object.assign(img, { shareProgress: progress, copying: progress < 1 });
+  const bar = document.getElementById('share-bar-' + id);
+  const txt = document.getElementById('share-txt-' + id);
+  if (bar) bar.style.width = Math.round(progress * 100) + '%';
+  if (txt) txt.textContent = `Copying files to the shared folder… ${Math.round(progress * 100)}% (${fmtSize(copied)} of ${fmtSize(total)})`;
+});
 
 pxe.onLog(log);
 pxe.onImages((imgs) => {

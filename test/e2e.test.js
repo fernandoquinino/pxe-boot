@@ -17,7 +17,7 @@ const canBindLow = process.platform !== 'linux' || process.getuid?.() === 0;
 test('service: ISO → menu → kernel over HTTP → TFTP → proxy-DHCP', { skip: !canBindLow && 'needs root for ports 67/69' }, async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pxe-e2e-'));
   const svc = new PxeService({ dataDir: dir });
-  for (const f of ['undionly.kpxe', 'ipxe.efi', 'ipxe-arm64.efi']) fs.writeFileSync(path.join(svc.bootDir, f), Buffer.alloc(2000, 5));
+  for (const f of ['undionly.kpxe', 'snponly.efi', 'ipxe.efi', 'ipxe-arm64.efi', 'wimboot']) fs.writeFileSync(path.join(svc.bootDir, f), Buffer.alloc(2000, 5));
   const iso = makeIso(path.join(dir, 'ubuntu.iso'), {
     casper: { vmlinuz: Buffer.from('LINUX-KERNEL'), initrd: Buffer.from('INITRD') },
     '.disk': { info: Buffer.from('Ubuntu 24.04.1 LTS "Noble Numbat" - Release amd64 (20240827.1)') },
@@ -66,7 +66,7 @@ test('service: ISO → menu → kernel over HTTP → TFTP → proxy-DHCP', { ski
     });
     c.close();
     assert.equal(offer.siaddr, '127.0.0.1');
-    assert.match(offer.options.get(67).toString(), /^ipxe\.efi$/);
+    assert.match(offer.options.get(67).toString(), /^snponly\.efi$/);
   } finally {
     svc.stop();
   }

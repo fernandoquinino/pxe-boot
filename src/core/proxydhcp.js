@@ -114,11 +114,12 @@ function chooseBoot(p, { serverIp, httpPort }) {
       return { file: 'undionly.kpxe', vendor: 'PXEClient', label: 'BIOS → undionly.kpxe' };
     case 7:
     case 9:
-      return { file: 'ipxe.efi', vendor: 'PXEClient', label: 'UEFI x64 → ipxe.efi' };
+      // snponly.efi keeps the firmware's USB stack: USB keyboards keep working in the menu
+      return { file: 'snponly.efi', vendor: 'PXEClient', label: 'UEFI x64 → snponly.efi' };
     case 11:
       return { file: 'ipxe-arm64.efi', vendor: 'PXEClient', label: 'UEFI ARM64 → ipxe-arm64.efi' };
     case 16:
-      return { file: `${http}/bootfiles/ipxe.efi`, vendor: 'HTTPClient', label: 'UEFI HTTP boot → ipxe.efi' };
+      return { file: `${http}/bootfiles/snponly.efi`, vendor: 'HTTPClient', label: 'UEFI HTTP boot → snponly.efi' };
     case 19:
       return { file: `${http}/bootfiles/ipxe-arm64.efi`, vendor: 'HTTPClient', label: 'UEFI ARM64 HTTP boot' };
     default:

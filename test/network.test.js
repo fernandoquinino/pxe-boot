@@ -31,7 +31,7 @@ test('parses PXE requests and picks the right boot file', () => {
   const p = parsePacket(discover({ arch: 7 }));
   assert.equal(p.mac, 'D8:3A:DD:10:F5:19');
   assert.equal(p.arch, 7);
-  assert.equal(chooseBoot(p, { serverIp: '192.168.1.2', httpPort: 8080 }).file, 'ipxe.efi');
+  assert.equal(chooseBoot(p, { serverIp: '192.168.1.2', httpPort: 8080 }).file, 'snponly.efi');
   assert.equal(chooseBoot(parsePacket(discover({ arch: 0 })), { serverIp: 'x', httpPort: 1 }).file, 'undionly.kpxe');
   assert.equal(chooseBoot(parsePacket(discover({ arch: 11 })), { serverIp: 'x', httpPort: 1 }).file, 'ipxe-arm64.efi');
   assert.equal(chooseBoot(parsePacket(discover({ arch: 7, ipxe: true })), { serverIp: '192.168.1.2', httpPort: 8080 }).file, 'http://192.168.1.2:8080/boot.ipxe');

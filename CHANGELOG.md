@@ -3,6 +3,24 @@
 All notable changes to PXE Lab Installer. Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 versioning: [Semantic Versioning](https://semver.org/). A released version is never changed: fixes ship as a new version.
 
+## [1.2.0] - 2026-12-13
+
+### Added
+- Windows 10/11/Server network install: iPXE + wimboot boots Windows Setup (`boot.wim`) into RAM; an injected `install.cmd` maps an SMB share with the ISO's files and runs `sources\setup.exe`. Verified against a real Windows 11 (pt-BR, build 26300) ISO: boot files served byte-identical; Setup started on a real PC from the share.
+- UDF reader (UDF 1.02–2.01, multi-extent files over 4 GB) so Windows ISOs are read directly, without mounting.
+- "Windows network install" panel: copy the ISO files to the shared folder (resumable), turn on the OS file share (macOS `sharing` / Windows `New-SmbShare`, with an admin prompt), test the share.
+- Password-less (guest) share mode, on by default: enables SMB guest access on macOS (`sysadminctl -smbGuestAccess on`) and, inside Windows PE only, allows guest logons and turns off the SMB signing requirement.
+- Optional skip of the Windows 11 TPM / Secure Boot / RAM / CPU checks (LabConfig) for lab PCs.
+- Default menu entry: choose what boots when the menu timer ends; Windows images are listed first and are the automatic default.
+- The server starts by itself when the app opens if it was running when the app closed.
+
+### Changed
+- UEFI x64 clients now get `snponly.efi` instead of `ipxe.efi`, so USB keyboards keep working in the boot menu (`ipxe.efi` loads its own USB drivers and took the keyboard away).
+- The share password is stored encrypted with the OS keychain (Electron `safeStorage`).
+
+### Fixed
+- macOS reports `02:00:00:00:00:00` instead of the real MAC to apps: the router setup now uses the real address (from `networksetup`, or the MAC the router sees for this computer), so the DHCP reservation targets the right network card.
+
 ## [1.1.0] - 2026-11-18
 
 ### Added

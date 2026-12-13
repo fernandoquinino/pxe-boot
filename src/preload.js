@@ -31,4 +31,11 @@ contextBridge.exposeInMainWorld('pxe', {
   onProgress: on('progress'),
   onStatus: on('status'),
   onClient: on('client'),
+  onShareProgress: on('shareProgress'),
+  winSettings: (patch) => call('win:settings', patch),
+  winChooseFolder: () => call('win:chooseFolder'),
+  winPrepare: (id) => call('win:prepare', id),
+  winCancel: (id) => call('win:cancel', id),
+  winCreateShare: () => call('win:createShare'),
+  winTestShare: (ip) => call('win:testShare', ip),
 });

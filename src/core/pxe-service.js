@@ -7,7 +7,9 @@ const path = require('path');
 const crypto = require('crypto');
 const { EventEmitter } = require('events');
 
-const { IsoImage } = require('./iso9660');
+const os = require('os');
+const { openImage } = require('./image');
+const windows = require('./windows');
 const { detect } = require('./detect');
 const { buildMenu } = require('./ipxe-menu');
 const { download } = require('./downloader');
@@ -20,9 +22,12 @@ const { SHIM } = require('./nutanix');
 
 const BOOTFILES = {
   'undionly.kpxe': ['https://boot.ipxe.org/undionly.kpxe', 'https://boot.ipxe.org/x86_64-pcbios/undionly.kpxe'],
+  'snponly.efi': ['https://boot.ipxe.org/x86_64-efi/snponly.efi', 'https://boot.ipxe.org/snponly.efi'],
   'ipxe.efi': ['https://boot.ipxe.org/x86_64-efi/ipxe.efi', 'https://boot.ipxe.org/ipxe.efi'],
   'ipxe-arm64.efi': ['https://boot.ipxe.org/arm64-efi/ipxe.efi'],
+  wimboot: ['https://github.com/ipxe/wimboot/releases/latest/download/wimboot'],
 };
+const OPTIONAL_BOOTFILES = new Set(['ipxe-arm64.efi', 'wimboot', 'ipxe.efi']);
 
 class PxeService extends EventEmitter {
   constructor({ dataDir }) {
@@ -35,12 +40,39 @@ class PxeService extends EventEmitter {
     fs.mkdirSync(this.isoDir, { recursive: true });
     fs.mkdirSync(this.bootDir, { recursive: true });
     this.images = this._load(this.dbFile, []);
-    this.settings = { httpPort: 8080, menuTimeout: 60, builtins: { 'debian-netinst': true, netbootxyz: true }, router: { host: '', user: 'admin' }, ...this._load(this.settingsFile, {}) };
+    const saved = this._load(this.settingsFile, {});
+    this.settings = {
+      httpPort: 8080,
+      menuTimeout: 60,
+      builtins: { 'debian-netinst': true, netbootxyz: true },
+      router: { host: '', user: 'admin' },
+      ...saved,
+      winShare: {
+        // macOS: /Users/Shared is readable by the guest account (the home folder is not)
+        folder: process.platform === 'darwin' ? '/Users/Shared/PXE-Share' : path.join(os.homedir(), 'PXE-Share'),
+        guest: true,
+        shareName: 'PXEWIN',
+        user: safeUser(),
+        passwordEnc: '',
+        bypassChecks: true,
+        ...(saved.winShare || {}),
+      },
+    };
+    // password encryption hooks (Electron safeStorage in the app; identity in tests)
+    this.encrypt = (s) => s;
+    this.decrypt = (s) => s;
+    this.copies = new Map();
     this.isoCache = new Map();
     this.downloads = new Map();
     this.running = null;
     // downloads interrupted by closing the app can be resumed
-    for (const img of this.images) if (img.status === 'downloading') img.status = 'paused';
+    for (const img of this.images) {
+      if (img.status === 'downloading') img.status = 'paused';
+      if (img.family === 'windows') {
+        img.shareReady = windows.isCopied(this._shareDir(img));
+        img.shareProgress = img.shareReady ? 1 : img.shareProgress && img.shareProgress < 1 ? img.shareProgress : 0;
+      }
+    }
     this._saveImages();
   }
 
@@ -65,7 +97,10 @@ class PxeService extends EventEmitter {
   }
 
   publicImages() {
-    return this.images.map(({ id, label, url, status, progress, family, supported, reason, size, error, file, local }) => ({ id, label, url, status, progress, family, supported, reason, size, error, file, local }));
+    return this.images.map(({ id, label, url, status, progress, family, supported, reason, size, error, file, local, shareReady, shareProgress, shareError }) => ({
+      id, label, url, status, progress, family, supported, reason, size, error, file, local,
+      shareReady, shareProgress, shareError, copying: this.copies.has(id),
+    }));
   }
 
   // ---------- images ----------
@@ -133,8 +168,14 @@ class PxeService extends EventEmitter {
     const img = this.images.find((i) => i.id === id);
     if (!img) return;
     this.downloads.get(id)?.abort();
+    this.copies.get(id)?.abort();
     this.isoCache.get(id)?.close();
     this.isoCache.delete(id);
+    if (img.family === 'windows') {
+      try {
+        fs.rmSync(this._shareDir(img), { recursive: true, force: true });
+      } catch {}
+    }
     if (!img.local) {
       for (const f of [img.file, img.file + '.part']) {
         try {
@@ -161,6 +202,7 @@ class PxeService extends EventEmitter {
       const iso = this._iso(img);
       const info = detect(iso, img.label);
       Object.assign(img, info, { size: fs.statSync(img.file).size, progress: 1 });
+      if (info.family === 'windows') img.shareReady = windows.isCopied(this._shareDir(img));
       img.status = info.supported ? 'ready' : 'unsupported';
       this.log(info.supported ? `${img.label}: ready (${info.family})` : `${img.label}: ${info.reason}`);
     } catch (e) {
@@ -172,8 +214,89 @@ class PxeService extends EventEmitter {
   }
 
   _iso(img) {
-    if (!this.isoCache.has(img.id)) this.isoCache.set(img.id, new IsoImage(img.file));
+    if (!this.isoCache.has(img.id)) this.isoCache.set(img.id, openImage(img.file));
     return this.isoCache.get(img.id);
+  }
+
+  // ---------- Windows ----------
+
+  _shareDir(img) {
+    return path.join(this.settings.winShare.folder, img.id);
+  }
+
+  winSettings() {
+    const { passwordEnc, ...rest } = this.settings.winShare;
+    return { ...rest, hasPassword: !!passwordEnc };
+  }
+
+  saveWinSettings({ folder, shareName, user, password, bypassChecks, guest }) {
+    const cur = this.settings.winShare;
+    const next = { ...cur };
+    if (folder) next.folder = path.resolve(String(folder));
+    if (shareName) next.shareName = String(shareName).trim();
+    if (user !== undefined) next.user = String(user).trim();
+    if (password !== undefined && password !== '') next.passwordEnc = this.encrypt(String(password));
+    if (bypassChecks !== undefined) next.bypassChecks = !!bypassChecks;
+    if (guest !== undefined) next.guest = !!guest;
+    if (/["\r\n]/.test(password || '') || /["\r\n]/.test(next.user)) throw new Error('User name and password cannot contain quotes.');
+    const folderChanged = next.folder !== cur.folder;
+    this.saveSettings({ winShare: next });
+    if (folderChanged) for (const img of this.images) if (img.family === 'windows') img.shareReady = windows.isCopied(this._shareDir(img));
+    this._saveImages();
+    return this.winSettings();
+  }
+
+  /** Copies the Windows ISO's files into the share folder (resumable). */
+  async prepareWindowsShare(id) {
+    const img = this.images.find((i) => i.id === id);
+    if (!img || img.family !== 'windows' || img.status !== 'ready') throw new Error('Not a ready Windows image');
+    if (this.copies.has(id)) return;
+    const ac = new AbortController();
+    this.copies.set(id, ac);
+    img.shareError = undefined;
+    this._saveImages();
+    this.log(`Copying ${img.label} files to ${this._shareDir(img)} ...`);
+    try {
+      const r = await windows.copyImageTo(this._iso(img), this._shareDir(img), {
+        signal: ac.signal,
+        onProgress: ({ copied, total }) => {
+          img.shareProgress = total ? copied / total : 0;
+          this.emit('shareProgress', { id, progress: img.shareProgress, copied, total });
+        },
+      });
+      img.shareReady = true;
+      img.shareProgress = 1;
+      this.log(`${img.label}: ${r.files} files copied - ready for network install`);
+    } catch (e) {
+      img.shareError = e.message;
+      this.log(`${img.label}: copy stopped - ${e.message}`);
+    } finally {
+      this.copies.delete(id);
+      this._saveImages();
+    }
+  }
+
+  cancelWindowsShare(id) {
+    this.copies.get(id)?.abort();
+  }
+
+  winFile(id, name, serverIp) {
+    const img = this.images.find((i) => i.id === id && i.family === 'windows' && i.status === 'ready');
+    if (!img) return null;
+    if (name === 'winpeshl.ini') return windows.WINPESHL;
+    if (name === 'install.cmd') {
+      const w = this.settings.winShare;
+      return windows.installCmd({
+        serverIp,
+        shareName: w.shareName,
+        folder: img.id,
+        user: w.user,
+        password: w.passwordEnc ? this.decrypt(w.passwordEnc) : '',
+        bypassChecks: w.bypassChecks,
+        guest: w.guest !== false,
+      });
+    }
+    return null;
   }
 
   // ---------- boot files ----------
@@ -197,7 +320,7 @@ class PxeService extends EventEmitter {
           this.log(`  ${u}: ${e.message}`);
         }
       }
-      if (!ok && name !== 'ipxe-arm64.efi') throw new Error(`Could not download ${name}. Check the internet connection, or import it with "Import boot file".`);
+      if (!ok && !OPTIONAL_BOOTFILES.has(name)) throw new Error(`Could not download ${name}. Check the internet connection, or import it with "Import boot file".`);
     }
   }
 
@@ -209,7 +332,7 @@ class PxeService extends EventEmitter {
   // ---------- servers ----------
 
   menu(base) {
-    return buildMenu(this.images, { base, builtins: this.settings.builtins, timeoutSec: this.settings.menuTimeout });
+    return buildMenu(this.images, { base, builtins: this.settings.builtins, timeoutSec: this.settings.menuTimeout, defaultEntry: this.settings.defaultEntry });
   }
 
   async start({ serverIp, netmask }) {
@@ -228,6 +351,7 @@ class PxeService extends EventEmitter {
         const img = svc.images.find((i) => i.id === id && i.status === 'ready');
         return img ? img.file : null;
       },
+      winFile: (id, name) => svc.winFile(id, name, serverIp),
       isoCpio: (id) => {
         const img = svc.images.find((i) => i.id === id && i.status === 'ready' && i.family === 'proxmox');
         return img ? cpioSingleFile('proxmox.iso', img.file) : null;
@@ -299,6 +423,14 @@ class PxeService extends EventEmitter {
 
   status() {
     return this.running ? { running: true, serverIp: this.running.serverIp, httpPort: this.running.httpPort, menuUrl: `${this.running.base}/boot.ipxe`, since: this.running.since } : { running: false };
+  }
+}
+
+function safeUser() {
+  try {
+    return os.userInfo().username;
+  } catch {
+    return '';
   }
 }
 

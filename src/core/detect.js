@@ -1,6 +1,8 @@
 'use strict';
 // Works out which Linux family an ISO belongs to and how to boot it over the network.
 
+const { detectWindows } = require('./windows');
+
 function parseIni(text) {
   const out = {};
   let section = '';
@@ -121,11 +123,10 @@ function detect(iso, fallbackName = 'Linux') {
     };
   }
 
-  if (iso.lookup('/sources/install.wim') || iso.lookup('/sources/install.esd')) {
-    return { supported: false, family: 'windows', label: volume, reason: 'Windows ISOs are not supported (Linux only).' };
-  }
+  const win = detectWindows(iso, fallbackName);
+  if (win) return win;
 
-  return { supported: false, family: 'unknown', label: volume, reason: 'Unrecognised ISO. Supported: Ubuntu, Debian live, Fedora, Rocky, AlmaLinux, CentOS Stream, RHEL.' };
+  return { supported: false, family: 'unknown', label: volume, reason: 'Unrecognised ISO. Supported: Windows 10/11/Server, Ubuntu, Debian live, Fedora, Rocky, AlmaLinux, CentOS Stream, RHEL.' };
 }
 
 function cleanLabel(info) {

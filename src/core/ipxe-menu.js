@@ -2,6 +2,7 @@
 // Builds the iPXE boot menu shown on every machine that boots from the network.
 
 const { bootArgs, extraInitrds } = require('./detect');
+const windows = require('./windows');
 
 const BUILTINS = [
   {
@@ -32,8 +33,11 @@ function safeText(s) {
  * opts: { base, builtins: { 'debian-netinst': true, netbootxyz: true }, timeoutSec }
  */
 function buildMenu(images, opts) {
-  const { base, builtins = {}, timeoutSec = 60, title = 'PXE Lab Installer' } = opts;
-  const ready = images.filter((i) => i.status === 'ready' && i.supported);
+  const { base, builtins = {}, timeoutSec = 60, title = 'PXE Lab Installer', defaultEntry } = opts;
+  // Windows images first in the list
+  const ready = images
+    .filter((i) => i.status === 'ready' && i.supported && (i.family !== 'windows' || i.shareReady))
+    .sort((a, b) => (b.family === 'windows') - (a.family === 'windows'));
   const extras = BUILTINS.filter((b) => builtins[b.id] !== false);
   const lines = ['#!ipxe', '', `set server ${base}`, '', ':start', `menu ${safeText(title)} - choose what to install`];
 
@@ -52,10 +56,21 @@ function buildMenu(images, opts) {
   lines.push('item local Boot from local disk');
   lines.push('item shell iPXE shell');
   lines.push('item reboot Reboot');
-  lines.push(`choose --default local --timeout ${timeoutSec * 1000} target && goto \${target} || goto local`);
+  // default entry: an image id, a built-in id, or 'local'. Falls back to local disk if it isn't in the menu.
+  const ids = new Set([...ready.map((i) => `img-${i.id}`), ...extras.map((b) => b.id)]);
+  // no choice saved: the first Windows image starts by itself when the timer runs out
+  let def = !defaultEntry && ready[0] && ready[0].family === 'windows' ? `img-${ready[0].id}` : 'local';
+  if (defaultEntry === 'local') def = 'local';
+  else if (defaultEntry && ids.has(`img-${defaultEntry}`)) def = `img-${defaultEntry}`;
+  else if (defaultEntry && ids.has(defaultEntry)) def = defaultEntry;
+  lines.push(`choose --default ${def} --timeout ${timeoutSec * 1000} target && goto \${target} || goto ${def}`);
   lines.push('');
 
   for (const img of ready) {
+    if (img.family === 'windows') {
+      lines.push(`:img-${img.id}`, ...windows.menuEntry(img), '');
+      continue;
+    }
     const k = `\${server}/iso/${img.id}${img.kernel}`;
     const i = `\${server}/iso/${img.id}${img.initrd}`;
     const extra = extraInitrds(img, base).map((x) => `initrd --name ${x.name} ${x.url} || goto failed`);

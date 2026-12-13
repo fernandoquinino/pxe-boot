@@ -28,6 +28,31 @@ function parseRanges(str) {
     });
 }
 
+function isPlaceholderMac(mac) {
+  const m = String(mac || '').toUpperCase();
+  return !m || m === '00:00:00:00:00:00' || m === '02:00:00:00:00:00';
+}
+
+// macOS gives apps a placeholder MAC (02:00:00:00:00:00); networksetup still reports the real one.
+let hwCache = null;
+function realMac(device, mac) {
+  if (!isPlaceholderMac(mac) || process.platform !== 'darwin') return mac;
+  try {
+    if (!hwCache) {
+      hwCache = {};
+      const out = require('child_process').execFileSync('/usr/sbin/networksetup', ['-listallhardwareports'], { encoding: 'utf8', timeout: 5000 });
+      for (const block of out.split(/\n\s*\n/)) {
+        const dev = (block.match(/Device:\s*(\S+)/) || [])[1];
+        const addr = (block.match(/Ethernet Address:\s*([0-9a-f:]{17})/i) || [])[1];
+        if (dev && addr) hwCache[dev] = addr.toUpperCase();
+      }
+    }
+    return hwCache[device] && !isPlaceholderMac(hwCache[device]) ? hwCache[device] : mac;
+  } catch {
+    return mac;
+  }
+}
+
 /** Local network interfaces that can reach `routerIp` directly. */
 function localInterfaceFor(routerIp, interfaces = os.networkInterfaces()) {
   const r = ipToInt(routerIp);
@@ -37,7 +62,7 @@ function localInterfaceFor(routerIp, interfaces = os.networkInterfaces()) {
       if (a.internal) continue;
       const mask = ipToInt(a.netmask);
       if ((ipToInt(a.address) & mask) === (r & mask)) {
-        return { name, address: a.address, netmask: a.netmask, mac: a.mac.toUpperCase() };
+        return { name, address: a.address, netmask: a.netmask, mac: realMac(name, a.mac.toUpperCase()) };
       }
     }
   }
@@ -48,7 +73,7 @@ function listLocalIPv4(interfaces = os.networkInterfaces()) {
   const out = [];
   for (const [name, addrs] of Object.entries(interfaces)) {
     for (const a of addrs || []) {
-      if ((a.family === 'IPv4' || a.family === 4) && !a.internal) out.push({ name, address: a.address, netmask: a.netmask, mac: a.mac.toUpperCase() });
+      if ((a.family === 'IPv4' || a.family === 4) && !a.internal) out.push({ name, address: a.address, netmask: a.netmask, mac: realMac(name, a.mac.toUpperCase()) });
     }
   }
   return out;
@@ -81,7 +106,8 @@ async function connect({ host, user, password, port, useTls }) {
  * Reads the router and returns what would be changed. Makes no changes.
  */
 async function plan(creds, { desiredIp, local: forcedLocal } = {}) {
-  const local = forcedLocal || localInterfaceFor(creds.host);
+  const found = forcedLocal || localInterfaceFor(creds.host);
+  const local = found ? { ...found } : null;
   if (!local) {
     const ips = listLocalIPv4().map((i) => `${i.name} ${i.address}`).join(', ') || 'none';
     throw new Error(`This computer is not on the same network as ${creds.host}. Connect it to the router's LAN (your addresses: ${ips}).`);
@@ -95,6 +121,18 @@ async function plan(creds, { desiredIp, local: forcedLocal } = {}) {
     const pools = await c.run('/ip/pool/print');
     const leases = await c.run('/ip/dhcp-server/lease/print');
     const addrs = await c.run('/ip/address/print');
+    let arp = [];
+    try {
+      arp = await c.run('/ip/arp/print', { '?address': local.address });
+    } catch {}
+
+    // macOS hides the real hardware address from apps without "Local Network" permission
+    // (reports 02:00:00:00:00:00). The router sees the real one: trust the router.
+    const osMac = local.mac;
+    const seen = (arp.find((a) => a['mac-address']) || {})['mac-address'] ||
+      (leases.find((l) => (l['active-address'] || l.address) === local.address && l.status === 'bound') || {})['mac-address'];
+    if (seen && (isPlaceholderMac(osMac) || seen.toUpperCase() !== osMac)) local.mac = seen.toUpperCase();
+    if (isPlaceholderMac(local.mac)) throw new Error('Could not find this computer\'s network card (MAC) address. On macOS, allow "Local Network" access for this app in System Settings → Privacy & Security, then try again.');
 
     const localInt = ipToInt(local.address);
     const network = networks.find((n) => {
